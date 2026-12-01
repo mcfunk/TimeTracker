@@ -1,0 +1,53 @@
+# AudioBook Wizarrd (https://github.com/moritzfrey95-beep/audiobook-wizarrd), set up for Docker Swarm.
+# Deploy:  docker stack deploy -c stack.yml abw
+# Uses the upstream prebuilt image, because Swarm can't build images (`build:` is ignored).
+# To run your own fork instead, push an image to a registry every node can reach and set ABW_IMAGE.
+version: "3.8"
+
+services:
+  abw:
+    image: ${ABW_IMAGE:-ghcr.io/moritzfrey95-beep/audiobook-wizarrd:latest}
+    environment:
+      # The entrypoint starts as root, hands /data to this user, then drops privileges
+      PUID: ${ABW_UID:-1000}
+      PGID: ${ABW_GID:-1000}
+      TZ: ${TZ:-UTC}
+      # Swarm secrets mount at /run/secrets/<name>, which is where the app looks for these *_FILE values.
+      # A missing file is ignored, so connections can also be set later in the setup wizard.
+      ABS_API_KEY_FILE: /run/secrets/abs_api_key
+      PROWLARR_API_KEY_FILE: /run/secrets/prowlarr_api_key
+      SABNZBD_API_KEY_FILE: /run/secrets/sab_api_key
+      ABW_IMPORT_ENABLED: "0"   # read-only exploration: ABW won't place files in a library
+      HF_HUB_OFFLINE: "1"
+    ports:
+      - target: 8790
+        published: ${ABW_PORT:-8790}
+        protocol: tcp
+        mode: ingress
+    volumes:
+      - abw-data:/data
+    networks:
+      - abw
+    deploy:
+      replicas: 1   # SQLite database in /data: never run more than one
+      restart_policy:
+        condition: on-failure
+      update_config:
+        order: stop-first
+      placement:
+        constraints:
+          # `abw-data` is a local volume, so the service stays on one node.
+          # Label that node first:  docker node update --label-add abw=true <node>
+          - node.labels.abw == true
+      resources:
+        limits:
+          memory: 1G
+
+volumes:
+  abw-data:
+
+networks:
+  abw:
+    driver: overlay
+    # To reach Audiobookshelf, Prowlarr or SABnzbd by service name, add their overlay network here
+    # (declared `external: true`) and to the service's `networks:`.
